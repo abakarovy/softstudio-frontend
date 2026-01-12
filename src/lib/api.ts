@@ -14,6 +14,62 @@ export type ApiProject = {
   created_at?: string | null;
 };
 
+export type ApiRole = {
+  id: number;
+  name: string;
+};
+
+export type ApiUser = {
+  id: number;
+  email: string;
+  fullname: string | null;
+  role_ids: string | null;
+  created_at?: string | null;
+};
+
+export type LoginRequest = {
+  email: string;
+  password: string;
+};
+
+export type LoginResponse = {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+};
+
+export type RefreshTokenRequest = {
+  refresh_token: string;
+};
+
+export type RefreshTokenResponse = {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+};
+
+export type CreateRoleRequest = {
+  name: string;
+};
+
+export type UpdateRoleRequest = {
+  name: string;
+};
+
+export type CreateUserRequest = {
+  email: string;
+  password: string;
+  fullname?: string;
+  role_ids: string; // comma-separated role IDs
+};
+
+export type UpdateUserRequest = {
+  email?: string;
+  password?: string;
+  fullname?: string;
+  role_ids?: string; // comma-separated role IDs
+};
+
 const API_BASE_URL = process.env.API_BASE_URL;
 
 async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -35,12 +91,48 @@ async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-// Список проектов ("/projects" из бекенда: https://dagcode-back.105dev.online/openapi.json)
+async function apiFormUrlEncoded<T>(
+  path: string,
+  data: Record<string, string>,
+  init?: RequestInit
+): Promise<T> {
+  const formData = new URLSearchParams();
+  Object.entries(data).forEach(([key, value]) => {
+    if (value !== undefined && value !== null) {
+      formData.append(key, value);
+    }
+  });
+
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    method: init?.method || 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      ...init?.headers,
+    },
+    body: formData.toString(),
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(
+      `API error ${res.status}: ${res.statusText}${
+        text ? ` – ${text.slice(0, 200)}` : ''
+      }`
+    );
+  }
+
+  return res.json() as Promise<T>;
+}
+
+// ===== Projects =====
+
+// Список проектов (GET /projects)
 export async function fetchProjectsFromApi(): Promise<ApiProject[]> {
   return apiJson<ApiProject[]>('/projects');
 }
 
-// Полный проект по id ("/projects/{project_id}")
+// Полный проект по id (GET /projects/{project_id})
 export async function fetchProjectFromApi(
   projectId: number | string
 ): Promise<ApiProject> {
@@ -106,4 +198,120 @@ export async function deleteProjectOnApi(projectId: number | string) {
   return res.json();
 }
 
+// ===== Auth =====
 
+// Вход (POST /auth/login)
+export async function loginOnApi(
+  credentials: LoginRequest
+): Promise<LoginResponse> {
+  return apiFormUrlEncoded<LoginResponse>('/auth/login', credentials);
+}
+
+// Обновить токен (POST /auth/refresh)
+export async function refreshTokenOnApi(
+  request: RefreshTokenRequest
+): Promise<RefreshTokenResponse> {
+  return apiFormUrlEncoded<RefreshTokenResponse>('/auth/refresh', request);
+}
+
+// ===== Admin Roles =====
+
+// Получить список ролей (GET /admin/roles)
+export async function fetchRolesFromApi(): Promise<ApiRole[]> {
+  return apiJson<ApiRole[]>('/admin/roles');
+}
+
+// Создать роль (POST /admin/roles)
+export async function createRoleOnApi(
+  request: CreateRoleRequest
+): Promise<ApiRole> {
+  return apiFormUrlEncoded<ApiRole>('/admin/roles', request);
+}
+
+// Обновить роль (PUT /admin/roles/{role_id})
+export async function updateRoleOnApi(
+  roleId: number | string,
+  request: UpdateRoleRequest
+): Promise<ApiRole> {
+  return apiFormUrlEncoded<ApiRole>(
+    `/admin/roles/${roleId}`,
+    request,
+    { method: 'PUT' }
+  );
+}
+
+// Удалить роль (DELETE /admin/roles/{role_id})
+export async function deleteRoleOnApi(roleId: number | string) {
+  const res = await fetch(`${API_BASE_URL}/admin/roles/${roleId}`, {
+    method: 'DELETE',
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(
+      `Delete role failed ${res.status}: ${res.statusText}${
+        text ? ` – ${text.slice(0, 200)}` : ''
+      }`
+    );
+  }
+
+  return res.json();
+}
+
+// ===== Admin Users =====
+
+// Получить список пользователей (GET /admin/users)
+export async function fetchUsersFromApi(): Promise<ApiUser[]> {
+  return apiJson<ApiUser[]>('/admin/users');
+}
+
+// Получить пользователя по id (GET /admin/users/{user_id})
+export async function fetchUserFromApi(
+  userId: number | string
+): Promise<ApiUser> {
+  return apiJson<ApiUser>(`/admin/users/${userId}`);
+}
+
+// Создать пользователя (POST /admin/users)
+export async function createUserOnApi(
+  request: CreateUserRequest
+): Promise<ApiUser> {
+  return apiFormUrlEncoded<ApiUser>('/admin/users', request);
+}
+
+// Обновить пользователя (PUT /admin/users/{user_id})
+export async function updateUserOnApi(
+  userId: number | string,
+  request: UpdateUserRequest
+): Promise<ApiUser> {
+  return apiFormUrlEncoded<ApiUser>(
+    `/admin/users/${userId}`,
+    request,
+    { method: 'PUT' }
+  );
+}
+
+// Удалить пользователя (DELETE /admin/users/{user_id})
+export async function deleteUserOnApi(userId: number | string) {
+  const res = await fetch(`${API_BASE_URL}/admin/users/${userId}`, {
+    method: 'DELETE',
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(
+      `Delete user failed ${res.status}: ${res.statusText}${
+        text ? ` – ${text.slice(0, 200)}` : ''
+      }`
+    );
+  }
+
+  return res.json();
+}
+
+// ===== Debug =====
+
+// Получить список таблиц БД (GET /tables)
+export async function fetchTablesFromApi(): Promise<string[]> {
+  return apiJson<string[]>('/tables');
+}

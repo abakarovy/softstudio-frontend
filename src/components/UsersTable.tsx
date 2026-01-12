@@ -1,6 +1,7 @@
 import { useState, useEffect, ChangeEvent, FormEvent } from 'react'
+import { fetchUsersFromApi, createUserOnApi, updateUserOnApi, deleteUserOnApi, fetchRolesFromApi, type ApiUser, type ApiRole } from '@/lib/api'
 
-type User = {
+type UserDisplay = {
     id: number
     email: string
     fullName: string
@@ -9,7 +10,8 @@ type User = {
 }
 
 const UsersTable = () => {
-    const [users, setUsers] = useState<User[]>([])
+    const [users, setUsers] = useState<UserDisplay[]>([])
+    const [roles, setRoles] = useState<ApiRole[]>([])
     const [emailSearch, setEmailSearch] = useState('')
     const [nameSearch, setNameSearch] = useState('')
     const [roleFilter, setRoleFilter] = useState('all')
@@ -21,26 +23,71 @@ const UsersTable = () => {
     const [newFullName, setNewFullName] = useState('')
     const [newPassword, setNewPassword] = useState('')
     const [roleSelectOpen, setRoleSelectOpen] = useState(false)
-    const [selectedRoles, setSelectedRoles] = useState<string[]>([])
+    const [selectedRoleIds, setSelectedRoleIds] = useState<number[]>([])
     const [isSaving, setIsSaving] = useState(false)
+    const [loading, setLoading] = useState(true)
+
+    // Helper to convert ApiUser to UserDisplay
+    const apiUserToDisplay = (apiUser: ApiUser, rolesMap: Map<number, string>): UserDisplay => {
+        const roleNames = apiUser.role_ids
+            ? apiUser.role_ids.split(',').map(id => {
+                const roleId = parseInt(id.trim())
+                return rolesMap.get(roleId) || `Role ${roleId}`
+            }).join(', ')
+            : 'Нет ролей'
+        
+        return {
+            id: apiUser.id,
+            email: apiUser.email,
+            fullName: apiUser.fullname || '',
+            role: roleNames,
+            createdAt: apiUser.created_at 
+                ? new Date(apiUser.created_at).toLocaleDateString('ru-RU', {
+                    year: 'numeric',
+                    month: 'long',
+                    day: 'numeric'
+                })
+                : ''
+        }
+    }
+
+    const loadRoles = async () => {
+        try {
+            const list = await fetchRolesFromApi()
+            setRoles(list)
+            return list
+        } catch (e) {
+            console.error('Не удалось загрузить роли из API', e)
+            return []
+        }
+    }
+
+    const loadUsers = async (rolesList: ApiRole[]) => {
+        try {
+            setLoading(true)
+            const usersList = await fetchUsersFromApi()
+            const rolesMap = new Map(rolesList.map(r => [r.id, r.name]))
+            const displayUsers = usersList.map(user => apiUserToDisplay(user, rolesMap))
+            setUsers(displayUsers)
+        } catch (e) {
+            console.error('Не удалось загрузить пользователей из API', e)
+        } finally {
+            setLoading(false)
+        }
+    }
 
     useEffect(() => {
-        // Mock data - в будущем можно заменить на API
-        const mockUsers: User[] = [
-            { id: 1, email: 'example@mail.com', fullName: 'Магомедов Магомед', role: 'Менеджер', createdAt: '25 января 2025' },
-            { id: 2, email: 'example@mail.com', fullName: 'Магомедов Магомед', role: 'Админ', createdAt: '22 января 2025' },
-            { id: 3, email: 'example@mail.com', fullName: 'Магомедов Магомед', role: 'Супер-Админ', createdAt: '14 января 2025' },
-            { id: 4, email: 'example@gmail.com', fullName: 'Магомедов Магомед', role: 'Админ', createdAt: '11 января 2025' },
-            { id: 5, email: 'example@mail.com', fullName: 'Магомедов Магомед', role: 'Менеджер', createdAt: '10 января 2026' },
-            { id: 6, email: 'example@mail.com', fullName: 'Магомедов Магомед', role: 'Супер-Админ', createdAt: '6 января 2026' },
-        ]
-        setUsers(mockUsers)
+        const load = async () => {
+            const rolesList = await loadRoles()
+            await loadUsers(rolesList)
+        }
+        void load()
     }, [])
 
     const filteredUsers = users.filter(user => {
         const matchesEmail = user.email.toLowerCase().includes(emailSearch.toLowerCase())
         const matchesName = user.fullName.toLowerCase().includes(nameSearch.toLowerCase())
-        const matchesRole = roleFilter === 'all' || user.role === roleFilter
+        const matchesRole = roleFilter === 'all' || user.role.includes(roleFilter)
         return matchesEmail && matchesName && matchesRole
     })
 
@@ -55,28 +102,38 @@ const UsersTable = () => {
         setCurrentPage(1)
     }
 
-    const handleEdit = (id: number) => {
-        // TODO: Implement edit functionality
+    const handleEdit = async (id: number) => {
+        // TODO: Implement edit functionality (could open a modal similar to create)
         console.log('Edit user:', id)
     }
 
-    const handleDelete = (id: number) => {
-        // TODO: Implement delete functionality
-        console.log('Delete user:', id)
+    const handleDelete = async (id: number) => {
+        if (!confirm('Вы уверены, что хотите удалить этого пользователя?')) {
+            return
+        }
+
+        try {
+            await deleteUserOnApi(id)
+            const rolesList = await loadRoles()
+            await loadUsers(rolesList)
+        } catch (err) {
+            console.error('Не удалось удалить пользователя', err)
+            alert('Не удалось удалить пользователя')
+        }
     }
 
-    const uniqueRoles = Array.from(new Set(users.map(user => user.role)))
+    const uniqueRoles = Array.from(new Set(users.flatMap(user => user.role.split(', ').map(r => r.trim())))).filter(Boolean)
 
     const combinedSelectedRoleLabel =
-        selectedRoles.length === 0
+        selectedRoleIds.length === 0
             ? 'Выберите роль'
-            : selectedRoles.join(', ')
+            : selectedRoleIds.map(id => roles.find(r => r.id === id)?.name || `Role ${id}`).join(', ')
 
     const handleOpenCreate = () => {
         setNewEmail('')
         setNewFullName('')
         setNewPassword('')
-        setSelectedRoles([])
+        setSelectedRoleIds([])
         setIsCreateOpen(true)
     }
 
@@ -86,34 +143,46 @@ const UsersTable = () => {
         setRoleSelectOpen(false)
     }
 
-    const toggleRole = (role: string) => {
-        setSelectedRoles(prev =>
-            prev.includes(role)
-                ? prev.filter(r => r !== role)
-                : [...prev, role]
+    const toggleRole = (roleId: number) => {
+        setSelectedRoleIds(prev =>
+            prev.includes(roleId)
+                ? prev.filter(id => id !== roleId)
+                : [...prev, roleId]
         )
     }
 
-    const handleCreateSubmit = (e: FormEvent) => {
+    const handleCreateSubmit = async (e: FormEvent) => {
         e.preventDefault()
-        if (!newEmail.trim() || !newFullName.trim() || !newPassword.trim() || selectedRoles.length === 0) {
+        if (!newEmail.trim() || !newPassword.trim() || selectedRoleIds.length === 0) {
             return
         }
 
-        setIsSaving(true)
-        const nextId = users.length ? Math.max(...users.map(u => u.id)) + 1 : 1
-        const newUser: User = {
-            id: nextId,
-            email: newEmail.trim(),
-            fullName: newFullName.trim(),
-            role: selectedRoles.join(', '),
-            createdAt: new Date().toLocaleDateString('ru-RU')
+        try {
+            setIsSaving(true)
+            await createUserOnApi({
+                email: newEmail.trim(),
+                password: newPassword.trim(),
+                fullname: newFullName.trim() || undefined,
+                role_ids: selectedRoleIds.join(',')
+            })
+            setIsCreateOpen(false)
+            setRoleSelectOpen(false)
+            const rolesList = await loadRoles()
+            await loadUsers(rolesList)
+        } catch (err) {
+            console.error('Не удалось создать пользователя', err)
+            alert('Не удалось создать пользователя')
+        } finally {
+            setIsSaving(false)
         }
+    }
 
-        setUsers([...users, newUser])
-        setIsSaving(false)
-        setIsCreateOpen(false)
-        setRoleSelectOpen(false)
+    if (loading) {
+        return (
+            <div className="users__main-container">
+                <div>Загрузка...</div>
+            </div>
+        )
     }
 
     return (
@@ -280,6 +349,7 @@ const UsersTable = () => {
                                     value={newEmail}
                                     onChange={(e) => setNewEmail(e.target.value)}
                                     placeholder="example@gmail.ru"
+                                    required
                                 />
                             </label>
                             <label className="modal__label">
@@ -302,14 +372,14 @@ const UsersTable = () => {
                                 </div>
                                 {roleSelectOpen && (
                                     <div className="modal__select-dropdown">
-                                        {uniqueRoles.map(role => (
-                                            <label key={role} className="modal__checkbox-option">
+                                        {roles.map(role => (
+                                            <label key={role.id} className="modal__checkbox-option">
                                                 <input
                                                     type="checkbox"
-                                                    checked={selectedRoles.includes(role)}
-                                                    onChange={() => toggleRole(role)}
+                                                    checked={selectedRoleIds.includes(role.id)}
+                                                    onChange={() => toggleRole(role.id)}
                                                 />
-                                                <span>{role}</span>
+                                                <span>{role.name}</span>
                                             </label>
                                         ))}
                                     </div>
@@ -323,6 +393,7 @@ const UsersTable = () => {
                                     value={newPassword}
                                     onChange={(e) => setNewPassword(e.target.value)}
                                     placeholder="Введите пароль"
+                                    required
                                 />
                             </label>
                             <div className="modal__actions">
@@ -340,9 +411,8 @@ const UsersTable = () => {
                                     disabled={
                                         isSaving ||
                                         !newEmail.trim() ||
-                                        !newFullName.trim() ||
                                         !newPassword.trim() ||
-                                        selectedRoles.length === 0
+                                        selectedRoleIds.length === 0
                                     }
                                 >
                                     {isSaving ? 'Сохранение...' : 'Сохранить'}
@@ -357,5 +427,3 @@ const UsersTable = () => {
 }
 
 export default UsersTable
-
-

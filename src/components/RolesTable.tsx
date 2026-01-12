@@ -1,26 +1,32 @@
 import { useState, useEffect, ChangeEvent, FormEvent } from 'react'
-
-type Role = {
-    id: number
-    name: string
-}
+import { fetchRolesFromApi, createRoleOnApi, updateRoleOnApi, deleteRoleOnApi, type ApiRole } from '@/lib/api'
 
 const RolesTable = () => {
-    const [roles, setRoles] = useState<Role[]>([])
+    const [roles, setRoles] = useState<ApiRole[]>([])
     const [searchQuery, setSearchQuery] = useState('')
     const [currentPage, setCurrentPage] = useState(1)
     const itemsPerPage = 6
     const [isCreateOpen, setIsCreateOpen] = useState(false)
     const [newRoleName, setNewRoleName] = useState('')
     const [isSaving, setIsSaving] = useState(false)
+    const [editingId, setEditingId] = useState<number | null>(null)
+    const [editRoleName, setEditRoleName] = useState('')
+    const [loading, setLoading] = useState(true)
+
+    const loadRoles = async () => {
+        try {
+            setLoading(true)
+            const list = await fetchRolesFromApi()
+            setRoles(list)
+        } catch (e) {
+            console.error('Не удалось загрузить роли из API', e)
+        } finally {
+            setLoading(false)
+        }
+    }
 
     useEffect(() => {
-        // Mock data - в будущем можно заменить на API
-        const mockRoles: Role[] = Array.from({ length: 6 }, (_, i) => ({
-            id: i + 1,
-            name: 'admin'
-        }))
-        setRoles(mockRoles)
+        void loadRoles()
     }, [])
 
     const filteredRoles = roles.filter(role =>
@@ -32,13 +38,43 @@ const RolesTable = () => {
     const paginatedRoles = filteredRoles.slice(startIndex, startIndex + itemsPerPage)
 
     const handleEdit = (id: number) => {
-        // TODO: Implement edit functionality
-        console.log('Edit role:', id)
+        const role = roles.find(r => r.id === id)
+        if (role) {
+            setEditingId(id)
+            setEditRoleName(role.name)
+        }
     }
 
-    const handleDelete = (id: number) => {
-        // TODO: Implement delete functionality
-        console.log('Delete role:', id)
+    const handleEditSubmit = async (e: FormEvent) => {
+        e.preventDefault()
+        if (!editingId || !editRoleName.trim()) return
+
+        try {
+            setIsSaving(true)
+            await updateRoleOnApi(editingId, { name: editRoleName.trim() })
+            setEditingId(null)
+            setEditRoleName('')
+            await loadRoles()
+        } catch (err) {
+            console.error('Не удалось обновить роль', err)
+            alert('Не удалось обновить роль')
+        } finally {
+            setIsSaving(false)
+        }
+    }
+
+    const handleDelete = async (id: number) => {
+        if (!confirm('Вы уверены, что хотите удалить эту роль?')) {
+            return
+        }
+
+        try {
+            await deleteRoleOnApi(id)
+            await loadRoles()
+        } catch (err) {
+            console.error('Не удалось удалить роль', err)
+            alert('Не удалось удалить роль')
+        }
     }
 
     const handleOpenCreate = () => {
@@ -51,17 +87,30 @@ const RolesTable = () => {
         setIsCreateOpen(false)
     }
 
-    const handleCreateSubmit = (e: FormEvent) => {
+    const handleCreateSubmit = async (e: FormEvent) => {
         e.preventDefault()
         const trimmed = newRoleName.trim()
         if (!trimmed) return
 
-        setIsSaving(true)
-        // Пока просто добавляем в локальный стейт (mock)
-        const nextId = roles.length ? Math.max(...roles.map(r => r.id)) + 1 : 1
-        setRoles([...roles, { id: nextId, name: trimmed.slice(0, 50) }])
-        setIsSaving(false)
-        setIsCreateOpen(false)
+        try {
+            setIsSaving(true)
+            await createRoleOnApi({ name: trimmed.slice(0, 50) })
+            setIsCreateOpen(false)
+            await loadRoles()
+        } catch (err) {
+            console.error('Не удалось создать роль', err)
+            alert('Не удалось создать роль')
+        } finally {
+            setIsSaving(false)
+        }
+    }
+
+    if (loading) {
+        return (
+            <div className="roles__main-container">
+                <div>Загрузка...</div>
+            </div>
+        )
     }
 
     return (
@@ -116,12 +165,68 @@ const RolesTable = () => {
                         {paginatedRoles.map(role => (
                             <tr key={role.id}>
                                 <td>{role.id}</td>
-                                <td>{role.name}</td>
+                                <td>
+                                    {editingId === role.id ? (
+                                        <form onSubmit={handleEditSubmit} style={{ display: 'inline' }}>
+                                            <input
+                                                type="text"
+                                                value={editRoleName}
+                                                onChange={(e) => setEditRoleName(e.target.value.slice(0, 50))}
+                                                style={{ 
+                                                    background: 'transparent', 
+                                                    border: '1px solid rgba(255,255,255,0.3)', 
+                                                    color: 'white',
+                                                    padding: '4px 8px',
+                                                    borderRadius: '4px',
+                                                    maxWidth: '200px'
+                                                }}
+                                                autoFocus
+                                            />
+                                            <button
+                                                type="submit"
+                                                style={{
+                                                    marginLeft: '8px',
+                                                    padding: '4px 12px',
+                                                    background: 'var(--accent, #633BC0)',
+                                                    border: 'none',
+                                                    borderRadius: '4px',
+                                                    color: 'white',
+                                                    cursor: 'pointer'
+                                                }}
+                                                disabled={isSaving}
+                                            >
+                                                {isSaving ? '...' : '✓'}
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setEditingId(null)
+                                                    setEditRoleName('')
+                                                }}
+                                                style={{
+                                                    marginLeft: '4px',
+                                                    padding: '4px 12px',
+                                                    background: 'transparent',
+                                                    border: '1px solid rgba(255,255,255,0.3)',
+                                                    borderRadius: '4px',
+                                                    color: 'white',
+                                                    cursor: 'pointer'
+                                                }}
+                                                disabled={isSaving}
+                                            >
+                                                ✕
+                                            </button>
+                                        </form>
+                                    ) : (
+                                        role.name
+                                    )}
+                                </td>
                                 <td className="roles__td-actions">
                                     <button 
                                         className="roles__action-button" 
                                         onClick={() => handleEdit(role.id)}
                                         aria-label="Редактировать"
+                                        disabled={editingId !== null && editingId !== role.id}
                                     >
                                         <img src='/assets/icons/pen-icon.svg' alt="Edit"/>
                                     </button>
@@ -129,6 +234,7 @@ const RolesTable = () => {
                                         className="roles__action-button roles__action-button--delete" 
                                         onClick={() => handleDelete(role.id)}
                                         aria-label="Удалить"
+                                        disabled={editingId !== null}
                                     >
                                         <img src='/assets/icons/delete-icon.svg' alt="Delete"/>
                                     </button>
@@ -222,5 +328,3 @@ const RolesTable = () => {
 }
 
 export default RolesTable
-
-

@@ -1,6 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
-import { fetchProjectsFromApi, createProjectOnApi, type ApiProject } from "@/lib/api"
+import { fetchProjectsFromApi, createProjectOnApi, deleteProjectOnApi, type ApiProject } from "@/lib/api"
 
 
 type ProjectCollection = {
@@ -88,6 +88,20 @@ const ProjectsTable = () => {
         }
     }
 
+    const handleDelete = async (id: number) => {
+        if (!confirm("Вы уверены, что хотите удалить этот проект?")) {
+            return
+        }
+
+        try {
+            await deleteProjectOnApi(id)
+            await loadProjects()
+        } catch (err) {
+            console.error("Не удалось удалить проект", err)
+            alert("Не удалось удалить проект")
+        }
+    }
+
     return (
         <div className="projects__main-container">
             <div className="projects__command-panel">
@@ -144,6 +158,7 @@ const ProjectsTable = () => {
                                         <button 
                                             className="td-button" 
                                             key={proj.project.id.toString().concat("-action-del-button")}
+                                            onClick={() => handleDelete(proj.project.id)}
                                             aria-label="Удалить"
                                         >
                                             <img src='/assets/icons/delete-icon.svg' alt="Delete" key={proj.project.id.toString().concat("-action-del-icon")}/>
